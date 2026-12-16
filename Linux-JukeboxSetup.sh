@@ -13,7 +13,7 @@ DIR=$( cd -- "$( dirname -- "${BASH_SOURCE[0]}" )" &> /dev/null && pwd )
 if [ -d "$DIR/Mods/JukeboxMod/.git" ]
     then
         printf "${LBLUE}JukeboxMod already installed, checking for updates...${NC}\n"
-        if git -C $DIR/Mods/JukeboxMod pull --ff-only origin master
+        if WINEDEBUG=fixme-all wine cmd /c git -C $DIR/Mods/JukeboxMod pull --ff-only origin master
             then
                 printf "${GREEN}JukeboxMod is up to date\n"
             else
@@ -21,7 +21,7 @@ if [ -d "$DIR/Mods/JukeboxMod/.git" ]
         fi
     else
         printf "${LBLUE}Installing JukeboxMod...${NC}\n"
-        if git -C $DIR/Mods clone --branch master https://github.com/braidy08/JukeboxMod.git
+        if WINEDEBUG=fixme-all wine cmd /c git -C $DIR/Mods/ clone --branch master https://github.com/braidy08/JukeboxMod.git
             then
                 printf "${GREEN}JukeboxMod is installed\n"
             else

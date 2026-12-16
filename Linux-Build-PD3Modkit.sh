@@ -102,6 +102,9 @@ RebuildProject() {
             printf "1...\n"
             sleep 1
             rm -rf $DIR/Intermediate
+            rm -rf $DIR/Plugins/CrimeFactory/Intermediate/
+            rm -rf $DIR/Plugins/Suzie/Intermediate/
+            rm -rf $DIR/Plugins/Wwise/Intermediate/
             sed -i "s|\\\$include = \\\$file.FullName.Replace.*|\\\$include = \"../../NativeClasses/\\\$relative\"|" "$DIR/Plugins/Suzie/Tools/GenerateNativeBodies.ps1"
             if pwsh -NoProfile -File "$DIR/Plugins/Suzie/Tools/GenerateNativeBodies.ps1"
                 then
@@ -170,7 +173,7 @@ fi
 
 # Check if project has been built
 
-if [ ! -f "$DIR/Intermediate/Build/BuildRules/PAYDAY3ModuleRules.dll" ]
+if [ ! -d "$DIR/Intermediate" ] || [ ! -d "$DIR/Plugins/CrimeFactory/Intermediate/" ] || [ ! -d "$DIR/Plugins/Suzie/Intermediate/" ] || [ ! -d "$DIR/Plugins/Wwise/Intermediate/" ]
     then
         printf "${LBLUE}This project has yet to be built!${NC}\n"
         BuildProject
