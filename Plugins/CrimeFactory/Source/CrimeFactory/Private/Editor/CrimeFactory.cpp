@@ -29,6 +29,9 @@
 #include "Misc/Paths.h"
 #include "Misc/PackageName.h"
 #include "HAL/FileManager.h"
+#include "GameplayTagsManager.h"
+#include "GameplayTagsEditorModule.h"
+#include "Modules/ModuleManager.h"
 #include "Async/Async.h"
 #if __has_include("PD3CookedEditorSettings.h")
 #include "PD3CookedEditorSettings.h"
@@ -175,6 +178,8 @@ void FCrimeFactoryModule::StartupModule() {
         FOnSpawnTab::CreateRaw(this, &FCrimeFactoryModule::HandleSpawnModCreatorTab))
         .SetDisplayName(LOCTEXT("NewPluginTabHeader", "New Mod"))
         .SetMenuType(ETabSpawnerMenuType::Hidden);
+
+    RegisterGameplayTagPaths();
 }
 
 void FCrimeFactoryModule::ShutdownModule() {
@@ -207,6 +212,115 @@ void FCrimeFactoryModule::ShutdownModule() {
     FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(CrimeFactoryTabName);
     FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(ModCreatorTabName);
     PluginCommands.Reset();
+}
+
+void FCrimeFactoryModule::RegisterGameplayTagPaths()
+{
+    IPluginManager& PluginManager = IPluginManager::Get();
+
+    const TArray<TSharedRef<IPlugin>> DiscoveredPlugins =
+        PluginManager.GetDiscoveredPlugins();
+
+    for (const TSharedRef<IPlugin>& Plugin : DiscoveredPlugins)
+    {
+        // Only register actual mods.
+        if (Plugin->GetType() != EPluginType::Mod)
+        {
+            continue;
+        }
+
+        RegisterGameplayTagPathForPlugin(Plugin.Get());
+    }
+}
+
+void FCrimeFactoryModule::RegisterGameplayTagPathForPlugin(
+    IPlugin& Plugin)
+{
+    const FString TagsDirectory = FPaths::Combine(
+        Plugin.GetBaseDir(),
+        TEXT("Config"),
+        TEXT("Tags")
+    );
+
+    // Create Config/Tags automatically if it doesn't exist.
+    if (!IFileManager::Get().MakeDirectory(*TagsDirectory, true))
+    {
+        UE_LOG(
+            LogCrimeFactory,
+            Warning,
+            TEXT("Could not create Gameplay Tags directory for %s: %s"),
+            *Plugin.GetName(),
+            *TagsDirectory
+        );
+        return;
+    }
+
+    FString NormalizedPath =
+        FPaths::ConvertRelativePathToFull(TagsDirectory);
+
+    FPaths::NormalizeDirectoryName(NormalizedPath);
+
+    // Avoid registering the same mod twice.
+    if (RegisteredGameplayTagPaths.Contains(NormalizedPath))
+    {
+        return;
+    }
+
+    // Generate the source filename from the mod name.
+    const FString SourceName =
+        Plugin.GetName() + TEXT("Tags.ini");
+
+    const FString SourceFile = FPaths::Combine(
+        NormalizedPath,
+        SourceName
+    );
+
+    UE_LOG(
+        LogCrimeFactory,
+        Display,
+        TEXT("Registering Gameplay Tag source: %s"),
+        *SourceFile
+    );
+
+    // Load the Gameplay Tags editor module.
+    IGameplayTagsEditorModule& TagsEditor =
+        FModuleManager::LoadModuleChecked<IGameplayTagsEditorModule>(
+            TEXT("GameplayTagsEditor")
+        );
+
+    // Register the named source.
+    // This creates/registers the source using the supplied directory.
+    const bool bSourceAdded =
+        TagsEditor.AddNewGameplayTagSource(
+            SourceName,
+            NormalizedPath
+        );
+
+    if (!bSourceAdded)
+    {
+        UE_LOG(
+            LogCrimeFactory,
+            Warning,
+            TEXT("Gameplay Tag source was not newly added: %s"),
+            *SourceFile
+        );
+    }
+    else
+    {
+        UE_LOG(
+            LogCrimeFactory,
+            Display,
+            TEXT("Successfully registered Gameplay Tag source: %s"),
+            *SourceName
+        );
+    }
+
+    // Also register the directory with the runtime Gameplay Tags manager.
+    UGameplayTagsManager::Get().AddTagIniSearchPath(
+        NormalizedPath
+    );
+
+    RegisteredGameplayTagPaths.Add(NormalizedPath);
 }
 
 TSharedRef<SDockTab> FCrimeFactoryModule::HandleSpawnModCreatorTab(const FSpawnTabArgs& SpawnTabArgs)
