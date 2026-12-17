@@ -20,6 +20,11 @@
  * changes, then regenerates, cleans and rebuilds the editor target before reopening.
  * Ambiguous changes require review; checkpoints allow rebuild/recovery retries.
  * Local commits and unrelated stashes are never rewritten.
+ *
+ * Backups go to the helper's default location (LocalAppData) unless a folder outside
+ * the repository is set in Project Settings > CrimeFactory > Updater > Backup Directory.
+ * Relative paths resolve against the project directory. The value is validated before
+ * the editor closes and passed to the helper as "BackupRoot" in its launch JSON.
  */
 class FPD3ModkitUpdater
 {
