@@ -2018,10 +2018,41 @@ namespace CrimeFactory.Automation
 			}
 		}
 
+		private static void RemapCookedWwiseFiles(DeploymentContext context)
+		{
+			if (context.DLCRoot == null)
+			{
+				return;
+			}
+
+			// Wwise cooks banks and media relative to the event's Content folder.
+			// At runtime it looks them up under the project's Content/WwiseAudio.
+			var modAudio = StagedDirectoryReference.Combine(
+				context.RelativeProjectRootForStage, ModDeployRoot,
+				context.DLCRoot.GetDirectoryName(), "Content", "WwiseAudio");
+			var gameAudio = StagedDirectoryReference.Combine(
+				context.RelativeProjectRootForStage, "Content", "WwiseAudio");
+
+			var files = context.FilesToStage.UFSFiles;
+			foreach (var path in files.Keys.Where(path =>
+				path.HasExtension(".bnk") || path.HasExtension(".wem")).ToList())
+			{
+				if (StagedFileReference.TryRemap(path, modAudio, gameAudio, out var gamePath))
+				{
+					files.TryAdd(gamePath, files[path]);
+					files.Remove(path);
+				}
+			}
+		}
+
 		private static void StageAdditionalPakFiles(
 			DeploymentContext deploymentContext,
 			IEnumerable<CrimeFactoryAdditionalPakFile> files)
 		{
+			// Cooked dependencies can exist even without an explicit PAL entry.
+			// Stage the manifest last so its selected source takes precedence.
+			RemapCookedWwiseFiles(deploymentContext);
+
 			if (files == null)
 			{
 				return;
