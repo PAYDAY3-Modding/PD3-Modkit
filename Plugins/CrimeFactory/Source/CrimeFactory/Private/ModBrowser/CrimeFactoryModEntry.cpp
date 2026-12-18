@@ -2417,6 +2417,96 @@ namespace
 		return true;
 	}
 
+	bool WriteSingleStageWwiseManifest(
+		const IPlugin& Plugin,
+		const FString& ManifestFile,
+		bool& OutHasFiles)
+	{
+		OutHasFiles = false;
+
+		const FCrimeFactoryPALInspectionData Data =
+			BuildPALInspectionData(Plugin);
+
+		if (!Data.ResolutionErrors.IsEmpty())
+		{
+			for (const FString& Error : Data.ResolutionErrors)
+			{
+				UE_LOG(LogCrimeFactory, Error, TEXT("%s"), *Error);
+			}
+			return false;
+		}
+
+		if (!Data.bPALFound)
+		{
+			return true;
+		}
+
+		TArray<FCrimeFactoryAdditionalPakFile> AdditionalPakFiles;
+		if (!GatherWwisePakFiles(
+			Data.ExplicitInternalAssets,
+			AdditionalPakFiles))
+		{
+			return false;
+		}
+
+		if (AdditionalPakFiles.IsEmpty())
+		{
+			return true;
+		}
+
+		TSharedRef<FJsonObject> RootObject = MakeShared<FJsonObject>();
+		RootObject->SetStringField(TEXT("PluginName"), Plugin.GetName());
+		RootObject->SetNumberField(TEXT("ChunkId"), INDEX_NONE);
+		RootObject->SetStringField(TEXT("PAL"), Data.PALPackagePath);
+
+		TArray<TSharedPtr<FJsonValue>> AdditionalPakValues;
+		for (const FCrimeFactoryAdditionalPakFile& File : AdditionalPakFiles)
+		{
+			TSharedRef<FJsonObject> FileObject = MakeShared<FJsonObject>();
+			FileObject->SetStringField(TEXT("Source"), File.Source);
+			FileObject->SetStringField(TEXT("StagedPath"), File.StagedPath);
+			AdditionalPakValues.Add(MakeShared<FJsonValueObject>(FileObject));
+		}
+
+		RootObject->SetArrayField(
+			TEXT("AdditionalPakFiles"),
+			AdditionalPakValues);
+
+		FString JsonText;
+		const TSharedRef<TJsonWriter<>> Writer =
+			TJsonWriterFactory<>::Create(&JsonText);
+
+		if (!FJsonSerializer::Serialize(RootObject, Writer))
+		{
+			UE_LOG(
+				LogCrimeFactory,
+				Error,
+				TEXT("Failed to serialize single-stage Wwise manifest for %s."),
+				*Plugin.GetName());
+			return false;
+		}
+
+		if (!FFileHelper::SaveStringToFile(JsonText, *ManifestFile))
+		{
+			UE_LOG(
+				LogCrimeFactory,
+				Error,
+				TEXT("Failed to write single-stage Wwise manifest for %s: %s"),
+				*Plugin.GetName(),
+				*ManifestFile);
+			return false;
+		}
+
+		OutHasFiles = true;
+		UE_LOG(
+			LogCrimeFactory,
+			Display,
+			TEXT("Wrote single-stage Wwise manifest for %s: %d BNK/WEM file(s)."),
+			*Plugin.GetName(),
+			AdditionalPakFiles.Num());
+		return true;
+	}
+
 	int32 GetModChunkIdIfExternalContentExists(const IPlugin& Plugin)
 	{
 		FString PluginMountPath = Plugin.GetMountedAssetPath();
@@ -4384,6 +4474,47 @@ void SCrimeFactoryModEntry::PackageMod(const TArray<TSharedPtr<SCrimeFactoryModE
             FString::Printf(
                 TEXT("-CrimeFactoryPALManifestFile=\"%s\" "),
                 *PALPackagingManifestFile));
+    }
+	else
+    {
+        const FString SingleStageWwiseManifestFile =
+            FPaths::Combine(
+                ResultDirectory,
+                FPaths::MakeValidFileName(
+                    PluginName + TEXT("_WwisePackaging.json")));
+
+        IFileManager::Get().Delete(
+            *SingleStageWwiseManifestFile,
+            false,
+            true,
+            true);
+
+        bool bHasWwiseFiles = false;
+        if (!WriteSingleStageWwiseManifest(
+                *Mod,
+                SingleStageWwiseManifestFile,
+                bHasWwiseFiles))
+        {
+            FMessageDialog::Open(
+                EAppMsgType::Ok,
+                FText::FromString(
+                    FString::Printf(
+                        TEXT(
+                            "CrimeFactory could not gather Wwise SoundBank/WEM files "
+                            "for '%s'. Packaging has been stopped."
+                        ),
+                        *PluginName)));
+
+            return;
+        }
+
+        if (bHasWwiseFiles)
+        {
+            AdditionalUATArguments.Append(
+                FString::Printf(
+                    TEXT("-CrimeFactoryPALManifestFile=\"%s\" "),
+                    *SingleStageWwiseManifestFile));
+        }
     }
 
     UE_LOG(LogCrimeFactory, Display, TEXT("Packaging plugin \"%s\". %d remaining"), *PluginName, NextEntries.Num());

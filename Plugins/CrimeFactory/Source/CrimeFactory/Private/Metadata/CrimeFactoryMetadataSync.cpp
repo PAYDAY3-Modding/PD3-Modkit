@@ -34,7 +34,7 @@ namespace
         FString DiskText;
     };
     TMap<FString, FState> States;
-    TSet<FString> Pending;
+    TSet<FString> PendingMetadataSyncs;
     FDelegateHandle MetadataPropertyChangedHandle, TransactionHandle, LoadHandle, PluginHandle, SaveHandle;
     FTSTicker::FDelegateHandle TickHandle;
     bool bSynchronizing = false;
@@ -374,7 +374,7 @@ namespace
             auto& State = States.FindOrAdd(Plugin->GetName());
             State.Asset = Asset;
             State.AssetSnapshot = ReadAsset(*Asset);
-            Pending.Add(Plugin->GetName()); // Never modify or save a package in its load callback.
+            PendingMetadataSyncs.Add(Plugin->GetName()); // Never modify or save a package in its load callback.
         }
     }
 
@@ -404,7 +404,7 @@ namespace
     void OnTransacted(UObject* Asset, const FTransactionObjectEvent& Event)
     {
         if (!IsInGameThread() || bSynchronizing || Event.GetEventType() != ETransactionObjectEventType::UndoRedo) return;
-        if (const auto Plugin = PluginForAsset(Asset)) Pending.Add(Plugin->GetName());
+        if (const auto Plugin = PluginForAsset(Asset)) PendingMetadataSyncs.Add(Plugin->GetName());
     }
 }
 
@@ -481,7 +481,7 @@ bool CrimeFactoryMetadataSync::SynchronizeAsset(IPlugin& Plugin, UObject& Asset,
     State.Asset = &Asset;
     State.AssetSnapshot = ReadAsset(Asset);
     FFileHelper::LoadFileToString(State.DiskText, *Plugin.GetDescriptorFileName());
-    Pending.Remove(Plugin.GetName());
+    PendingMetadataSyncs.Remove(Plugin.GetName());
     if (bModified) Asset.MarkPackageDirty();
     if (bSaveAsset && Asset.GetOutermost()->IsDirty())
     {
@@ -542,10 +542,10 @@ void CrimeFactoryMetadataSync::PopulateProperties(IPlugin& Plugin, UModMetadataO
 void CrimeFactoryMetadataSync::FlushPending()
 {
     if (!GEditor || IsGarbageCollecting() || bSynchronizing) return;
-    const auto Work = Pending.Array();
+    const auto Work = PendingMetadataSyncs.Array();
     for (const auto& Name : Work)
     {
-        Pending.Remove(Name);
+        PendingMetadataSyncs.Remove(Name);
         if (const auto Plugin = IPluginManager::Get().FindPlugin(Name))
         {
             FString Error;
@@ -593,7 +593,7 @@ void CrimeFactoryMetadataSync::Initialize()
                     FText Reason;
                     TGuardValue<bool> Guard(bSynchronizing, true);
                     if (!Descriptor.Read(Text, Reason) || !Plugin->UpdateDescriptor(Descriptor, Reason)) { Report(Reason.ToString()); continue; }
-                    Pending.Add(Pair.Key);
+                    PendingMetadataSyncs.Add(Pair.Key);
                 }
             }
         }
@@ -610,6 +610,6 @@ void CrimeFactoryMetadataSync::Shutdown()
     FCoreUObjectDelegates::OnAssetLoaded.Remove(LoadHandle);
     FCoreUObjectDelegates::OnObjectPreSave.Remove(SaveHandle);
     IPluginManager::Get().OnPluginEdited().Remove(PluginHandle);
-    Pending.Reset();
+    PendingMetadataSyncs.Reset();
     States.Reset();
 }

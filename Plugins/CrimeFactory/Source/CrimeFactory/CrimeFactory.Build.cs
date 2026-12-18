@@ -13,7 +13,6 @@ public class CrimeFactory : ModuleRules
 			"Core",
 			"CoreUObject",
 			"Engine",
-			// Required by the editor interfaces declared in Public headers.
 			"Projects",
 			"Slate",
 			"SlateCore",
@@ -34,6 +33,7 @@ public class CrimeFactory : ModuleRules
 			"EditorFramework",
 			"RenderCore",
 			"ImageCore",
+			"ImageWrapper",
 			"RHI",
 			"UATHelper",
 			"DesktopPlatform",
@@ -44,7 +44,9 @@ public class CrimeFactory : ModuleRules
 			"ApplicationCore",
 			"PluginUtils",
 			"ToolMenus",
-			"Settings"
+			"Settings",
+			"GameplayTags",
+			"GameplayTagsEditor"
 		});
 	}
 }
