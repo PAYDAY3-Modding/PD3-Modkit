@@ -2753,10 +2753,10 @@ TSharedPtr<FModTemplateDescription> FModTemplateDescription::FromFolder(const FS
 	IPlatformFile& FileSystem = FPlatformFileManager::Get().GetPlatformFile();
 	if (FileSystem.IsSymlink(*Folder) == ESymlinkResult::Symlink) return nullptr;
 	bool bSupportedTree = true;
-	TArray<FString> Pending{Folder};
-	while (!Pending.IsEmpty() && bSupportedTree)
+	TArray<FString> PendingDirectories{Folder};
+	while (!PendingDirectories.IsEmpty() && bSupportedTree)
 	{
-		const FString Directory = Pending.Pop();
+		const FString Directory = PendingDirectories.Pop();
 		if (!FileSystem.IterateDirectory(*Directory, [&](const TCHAR* Path, bool bDirectory)
 		{
 			const FString Leaf = FPaths::GetCleanFilename(Path);
@@ -2766,7 +2766,7 @@ TSharedPtr<FModTemplateDescription> FModTemplateDescription::FromFolder(const FS
 				bSupportedTree = false;
 				return false;
 			}
-			if (bDirectory) Pending.Add(Path);
+			if (bDirectory) PendingDirectories.Add(Path);
 			return true;
 		})) bSupportedTree = false;
 	}
