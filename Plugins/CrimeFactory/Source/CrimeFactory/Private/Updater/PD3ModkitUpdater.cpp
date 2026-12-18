@@ -1,5 +1,6 @@
 #include "Updater/PD3ModkitUpdater.h"
 #include "Packaging/CrimeFactoryUpdaterUI.h"
+#include "Settings/CrimeFactoryUpdaterSettings.h"
 
 #include "Async/Async.h"
 #include "Containers/Ticker.h"
@@ -469,10 +470,84 @@ namespace PD3ModkitUpdater
         return true;
     }
 
+    /**
+     * Resolve the optional backup location from Project Settings > CrimeFactory >
+     * Updater > Backup Directory (saved in DefaultEditor.ini).
+     *
+     * An empty or missing value returns an empty OutBackupRoot, which tells the helper
+     * to keep using its built-in default (the LocalAppData location). A relative path
+     * is resolved against the project directory. The folder is validated here, before
+     * the editor closes, so a bad setting is reported instead of failing mid-update.
+     */
+    static bool ResolveBackupRoot(
+        const FString& RepositoryRoot,
+        FString& OutBackupRoot,
+        FString& OutError)
+    {
+        OutBackupRoot.Reset();
+
+        FString Configured = GetDefault<UCrimeFactoryUpdaterSettings>()->BackupDirectory.Path;
+        Configured.TrimStartAndEndInline();
+        Configured = Configured.TrimQuotes();
+        Configured.TrimStartAndEndInline();
+        if (Configured.IsEmpty())
+        {
+            return true;
+        }
+
+        FString Resolved = FPaths::IsRelative(Configured)
+            ? FPaths::Combine(FPaths::ProjectDir(), Configured)
+            : Configured;
+        Resolved = FPaths::ConvertRelativePathToFull(Resolved);
+        FPaths::NormalizeDirectoryName(Resolved);
+        FPaths::CollapseRelativeDirectories(Resolved);
+
+        // A backup inside the working tree would be swept up by the backup itself,
+        // shown as untracked changes, and touched by the Git update.
+        if (FPaths::IsSamePath(Resolved, RepositoryRoot)
+            || FPaths::IsUnderDirectory(Resolved, RepositoryRoot))
+        {
+            OutError = FString::Printf(
+                TEXT("The configured update backup directory is inside the modkit repository:\n%s\n\n"
+                     "Choose a folder outside the repository in Project Settings > CrimeFactory > Updater, "
+                     "or clear it to use the default location."),
+                *Resolved);
+            return false;
+        }
+
+        // Prove the location is usable now rather than after the editor has closed.
+        IFileManager& FileManager = IFileManager::Get();
+        const FString ProbePath = FPaths::Combine(
+            Resolved,
+            FString::Printf(TEXT(".write-test-%s.tmp"), *FGuid::NewGuid().ToString(EGuidFormats::Digits)));
+        if (!FileManager.MakeDirectory(*Resolved, true)
+            || !FFileHelper::SaveStringToFile(TEXT("ok"), *ProbePath))
+        {
+            OutError = FString::Printf(
+                TEXT("The configured update backup directory could not be created or written to:\n%s\n\n"
+                     "Check Project Settings > CrimeFactory > Updater, "
+                     "or clear it to use the default location."),
+                *Resolved);
+            return false;
+        }
+        FileManager.Delete(*ProbePath, false, true, true);
+
+        OutBackupRoot = Resolved;
+        return true;
+    }
+
     static bool LaunchUpdateHelperAndCloseEditor(
         const FUpdateCheckResult& Result,
         FString& OutError)
     {
+        // Validate the backup location first so a bad setting cannot prompt the user
+        // to save and then fail.
+        FString BackupRoot;
+        if (!ResolveBackupRoot(Result.RepositoryRoot, BackupRoot, OutError))
+        {
+            return false;
+        }
+
         // Make the update explicit and safe. We do this before starting the
         // external helper so cancelling the save dialog cannot leave an updater
         // waiting to run after some unrelated editor shutdown.
@@ -544,6 +619,8 @@ namespace PD3ModkitUpdater
         Config->SetStringField(TEXT("EngineDirectory"), FPaths::ConvertRelativePathToFull(FPaths::EngineDir()));
         Config->SetStringField(TEXT("ProjectFile"), ProjectFile);
         Config->SetStringField(TEXT("ReadyFile"), ReadyFilePath);
+        // Empty means the helper keeps its default backup location (LocalAppData).
+        Config->SetStringField(TEXT("BackupRoot"), BackupRoot);
 
         FString ConfigJson;
         const TSharedRef<TJsonWriter<>> JsonWriter =

@@ -11,6 +11,12 @@ public:
     virtual void StartupModule() override;
     virtual void ShutdownModule() override;
 
+    // Gameplay Tag source registration
+    void RegisterGameplayTagPaths();
+    void RegisterGameplayTagPathForPlugin(IPlugin& Plugin);
+
+    TSet<FString> RegisteredGameplayTagPaths;
+
 
     /**
      * Ensure this mod is present in the PrimaryAssetLabel scan configuration

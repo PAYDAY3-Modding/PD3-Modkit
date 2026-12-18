@@ -48,6 +48,7 @@ $EditorExecutable = ''
 $ProjectFile = ''
 $ReadyFile = ''
 $EngineDirectory = ''
+$BackupBaseOverride = ''
 
 try {
     if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
@@ -69,6 +70,9 @@ try {
     $ProjectFile = [string]$config.ProjectFile
     $ReadyFile = [string]$config.ReadyFile
     $EngineDirectory = [string]$config.EngineDirectory
+    # Optional user-chosen backup folder (BackupDirectory in DefaultEditor.ini).
+    # Absent from older plugin binaries; empty means use the LocalAppData default.
+    $BackupBaseOverride = [string]$config.BackupRoot
     # Compatibility with launch configurations written by older plugin binaries.
     if ([string]::IsNullOrWhiteSpace($EngineDirectory)) {
         $EngineDirectory = [IO.Path]::GetFullPath((Join-Path (Split-Path -Parent $EditorExecutable) '..\..'))
@@ -146,6 +150,14 @@ try {
     }
 
     $backupBase = Join-Path $localAppData 'PAYDAY3-Modding\PD3-Modkit\UpdateBackups'
+    if (-not [string]::IsNullOrWhiteSpace($BackupBaseOverride)) {
+        if (-not [IO.Path]::IsPathRooted($BackupBaseOverride)) {
+            throw "The configured backup directory must be an absolute path: $BackupBaseOverride"
+        }
+        $backupBase = [IO.Path]::GetFullPath($BackupBaseOverride)
+        New-Item -ItemType Directory -Path $backupBase -Force | Out-Null
+        Write-UpdateLog "Using configured backup directory: $backupBase"
+    }
 
     Write-UpdateLog "Updater process started. PID: $PID"
     Write-UpdateLog "Repository: $RepositoryRoot"

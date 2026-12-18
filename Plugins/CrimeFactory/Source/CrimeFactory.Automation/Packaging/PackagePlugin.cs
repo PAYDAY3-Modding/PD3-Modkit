@@ -1076,6 +1076,101 @@ namespace CrimeFactory.Automation
 			return result;
 		}
 
+		private static List<CrimeFactoryAdditionalPakFile>
+			LoadAdditionalPakFilesOnly(
+				BuildCommand cmd,
+				string pluginName)
+		{
+			var result = new List<CrimeFactoryAdditionalPakFile>();
+
+			string manifestFile =
+				cmd.ParseOptionalStringParam(
+					"CrimeFactoryPALManifestFile");
+
+			if (string.IsNullOrWhiteSpace(manifestFile))
+			{
+				return result;
+			}
+
+			if (!FileExists(manifestFile))
+			{
+				throw new AutomationException(
+					"Single-stage Wwise manifest does not exist: {0}",
+					manifestFile
+				);
+			}
+
+			SystemJsonNode parsed;
+			try
+			{
+				parsed = SystemJsonNode.Parse(
+					File.ReadAllText(manifestFile));
+			}
+			catch (Exception exception)
+			{
+				throw new AutomationException(
+					"Could not parse single-stage Wwise manifest '{0}': {1}",
+					manifestFile,
+					exception.Message
+				);
+			}
+
+			SystemJsonObject root = parsed as SystemJsonObject;
+			if (root == null)
+			{
+				throw new AutomationException(
+					"Single-stage Wwise manifest '{0}' is not a JSON object.",
+					manifestFile
+				);
+			}
+
+			string manifestPluginName =
+				root["PluginName"]?.GetValue<string>() ?? "";
+			if (!manifestPluginName.Equals(
+					pluginName,
+					StringComparison.OrdinalIgnoreCase))
+			{
+				throw new AutomationException(
+					"Single-stage Wwise manifest belongs to plugin '{0}', "
+					+ "but UAT is packaging '{1}'.",
+					manifestPluginName,
+					pluginName
+				);
+			}
+
+			SystemJsonArray additionalPakFiles =
+				root["AdditionalPakFiles"] as SystemJsonArray;
+			if (additionalPakFiles != null)
+			{
+				foreach (SystemJsonNode node in additionalPakFiles)
+				{
+					SystemJsonObject file = node as SystemJsonObject;
+					if (file == null)
+					{
+						continue;
+					}
+
+					string source =
+						file["Source"]?.GetValue<string>() ?? "";
+					string stagedPath =
+						file["StagedPath"]?.GetValue<string>() ?? "";
+
+					if (!string.IsNullOrWhiteSpace(source) &&
+						!string.IsNullOrWhiteSpace(stagedPath))
+					{
+						result.Add(
+							new CrimeFactoryAdditionalPakFile
+							{
+								Source = source,
+								StagedPath = stagedPath
+							});
+					}
+				}
+			}
+
+			return result;
+		}
+
 		private static string BuildExactPass2CookOptions(
 			CrimeFactoryPALPackagingManifest manifest)
 		{
@@ -3109,12 +3204,19 @@ namespace CrimeFactory.Automation
 				deploymentContexts
 			);
 
+			var additionalPakFiles =
+				LoadAdditionalPakFilesOnly(
+					cmd,
+					GetPluginName(cmd)
+				);
+
 			try
 			{
 				result.SetPhase("Single-stage: Stage");
 				CopyBuildToStagingDirectory(
 					projectParams,
-					deploymentContexts
+					deploymentContexts,
+					additionalPakFiles
 				);
 
 				result.SetPhase("Single-stage: Finalize containers");
