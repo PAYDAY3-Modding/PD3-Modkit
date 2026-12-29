@@ -4,11 +4,14 @@
 #include "Blueprint/WidgetBlueprintGeneratedClass.h"
 #include "Blueprint/WidgetTree.h"
 #include "Components/Widget.h"
+#include "EditorValidatorHelpers.h"
 #include "Engine/Blueprint.h"
 #include "Engine/BlueprintGeneratedClass.h"
+#include "Internationalization/Regex.h"
 #include "Misc/PackageName.h"
 #include "Misc/PackagePath.h"
 #include "Misc/PD3CookedEditor.h"
+#include "Misc/WildcardString.h"
 #include "UObject/EnumProperty.h"
 #include "UObject/PD3CookedPackage.h"
 #include "UObject/PropertyOptional.h"
@@ -21,6 +24,44 @@
 
 namespace
 {
+    // AsyncLoading2 reports the missing import before it attempts a retail template fallback.
+    // Consume one warning per successful recovery, even when different packages share an import ID.
+    void ReportUnrecoveredImports(const TArray<FString>& Warnings, const FWildcardString& MissingImport)
+    {
+        const FRegexPattern Fallback(TEXT(
+            "^CreateExport: /Temp/PD3RetailDiff/\\S+ \\(0x[0-9A-Fa-f]+\\) (/.+) \\(0x[0-9A-Fa-f]+\\) - "
+            "PD3 Cooked Editor: unresolved retail script template (0x[0-9A-Fa-f]+) for .+; using compatible fallback /.+$"));
+        TMap<FString, int32> Recoveries;
+        for (const FString& Warning : Warnings)
+        {
+            if (Warning.StartsWith(TEXT("CreateExport: /Temp/PD3RetailDiff/")))
+            {
+                FRegexMatcher Match(Fallback, Warning);
+                if (Match.FindNext())
+                {
+                    const FString Key = FString::Printf(TEXT("Missing Dependency, missing script import %s for package %s"),
+                        *Match.GetCaptureGroup(2), *Match.GetCaptureGroup(1));
+                    ++Recoveries.FindOrAdd(Key);
+                }
+            }
+        }
+
+        for (const FString& Warning : Warnings)
+        {
+            if (MissingImport.IsMatch(*Warning))
+            {
+                int32* Remaining = Recoveries.Find(Warning);
+                if (Remaining && *Remaining > 0)
+                {
+                    --*Remaining;
+                    continue;
+                }
+                // Return unresolved imports to the outer gatherer, including warnings-as-errors builds.
+                UE_LOG(LogStreaming, Warning, TEXT("%s"), *Warning);
+            }
+        }
+    }
+
     // Retail reference packages have temporary names. Compare referenced types by their disk identity.
     FString ObjectPath(const UObject* Object)
     {
@@ -117,7 +158,9 @@ namespace
             // The unversioned serializer walks PropertyLink in this order, omitting editor-only fields for a cook.
             for (const FProperty* Property = Class.PropertyLink; Property; Property = Property->PropertyLinkNext)
             {
-                if (Property->GetOwnerStruct() == &Class && !Property->IsEditorOnlyProperty())
+                // The compiler can add or omit the event graph frame independently of persistent variables.
+                if (Property->GetOwnerStruct() == &Class && !Property->IsEditorOnlyProperty()
+                    && Property->GetFName() != UBlueprintGeneratedClass::GetUberGraphFrameName())
                 {
                     Order.Add(Property->GetFName());
                     ByName.Add(Property->GetFName(), Property);
@@ -142,9 +185,7 @@ namespace
                 bSameNames = false;
                 if (!ReportedDesignerFields || !ReportedDesignerFields->Contains(Name))
                 {
-                    const FText Message = Name == UBlueprintGeneratedClass::GetUberGraphFrameName()
-                        ? LOCTEXT("MissingFrame", "Missing compiler-generated field '{0}' from {1}. Restore the vanilla event graph layout")
-                        : LOCTEXT("MissingVariable", "Missing variable '{0}' from {1}. Restore the vanilla variable");
+                    const FText Message = LOCTEXT("MissingVariable", "Missing variable '{0}' from {1}. Restore the vanilla variable");
                     Errors.Add(FText::Format(Message, FText::FromName(Name), Owner));
                 }
                 continue;
@@ -176,9 +217,7 @@ namespace
         {
             if (!Expected.ByName.Contains(Name) && (!ReportedDesignerFields || !ReportedDesignerFields->Contains(Name)))
             {
-                const FText Message = Name == UBlueprintGeneratedClass::GetUberGraphFrameName()
-                    ? LOCTEXT("ExtraFrame", "Extra compiler-generated field '{0}' in {1}. Restore the vanilla event graph layout")
-                    : LOCTEXT("ExtraVariable", "Extra variable '{0}' in {1}. Remove this variable from the replacement");
+                const FText Message = LOCTEXT("ExtraVariable", "Extra variable '{0}' in {1}. Remove this variable from the replacement");
                 Errors.Add(FText::Format(Message, FText::FromName(Name), Owner));
             }
         }
@@ -310,7 +349,43 @@ EDataValidationResult UCrimeFactoryBlueprintReplacementValidator::ValidateLoaded
     UObject* Asset, FDataValidationContext& Context)
 {
     const UBlueprint* Replacement = CastChecked<UBlueprint>(Asset);
-    UPackage* RetailPackage = UE::PD3CookedEditor::LoadRetailPackageForDiff(AssetData.PackageName);
+    UPackage* RetailPackage = nullptr;
+    {
+        // Suppress retail loader diagnostics and early Wwise requests only for this comparison.
+        // The nested gatherer keeps the original import warnings for recovery matching.
+        static const FWildcardString MissingImport(TEXT("Missing Dependency, missing script import 0x* for package /*"));
+        static const FWildcardString RetailLoadMessages[] = {
+            MissingImport,
+            TEXT("PD3 Cooked Editor: About to serialize DataTable export DataTable /Temp/PD3RetailDiff/* (cooked serial size=*)."),
+            TEXT("CreateExport: /Temp/PD3RetailDiff/* - PD3 Cooked Editor: unresolved retail script template 0x* for *; using compatible fallback /*"),
+            TEXT("FWwiseInMemorySoundBankFileState::BankLoadCallback *: Failed to load SoundBank: 92 (*)*"),
+            TEXT("FWwiseFileState::IncrementCountDone SoundBank *: Could not open file for asset loading.*"),
+            TEXT("LoadEventResources: Could not load SoundBank * for Event *"),
+            TEXT("LoadEventResources: Could not load * prerequisites for Event *. Unloading and failing."),
+            TEXT("LoadEventAsync: Could not load Event * in language *"),
+            TEXT("Output bus * not found. Make sure that the Init bank is loaded first. Name: *"),
+            TEXT("Bank Load Failed Name: *")
+        };
+        TArray<FString> Warnings, Errors;
+        {
+            UE::DataValidation::FScopedIgnoreLogMessages IgnoreRetailMessages(RetailLoadMessages, {});
+            UE::DataValidation::FScopedLogMessageGatherer LoadLog(
+                UE::DataValidation::FScopedLogMessageGatherer::GetCurrentThreadGatherer() != nullptr);
+            RetailPackage = UE::PD3CookedEditor::LoadRetailPackageForDiff(AssetData.PackageName);
+            LoadLog.Stop(Warnings, Errors);
+        }
+        if (!Warnings.IsEmpty())
+        {
+            ReportUnrecoveredImports(Warnings, MissingImport);
+        }
+        for (const FString& Error : Errors)
+        {
+            if (MissingImport.IsMatch(Error))
+            {
+                UE_LOG(LogStreaming, Error, TEXT("%s"), *Error);
+            }
+        }
+    }
     if (!RetailPackage)
     {
         AssetFails(Asset, FText::Format(LOCTEXT("RetailLoadFailed", "Could not load the mounted vanilla package '{0}' for serialization validation"),
