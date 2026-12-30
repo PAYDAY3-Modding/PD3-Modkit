@@ -7,19 +7,19 @@
 
 namespace CrimeFactoryIcons
 {
-    static TWeakPtr<SCrimeFactoryItemIcons> Active;
+    static TWeakPtr<SCrimeFactoryItemIcons> ActivePanel;
     void Register()
     {
         FGlobalTabmanager::Get()
             ->RegisterNomadTabSpawner(TabId, FOnSpawnTab::CreateLambda([](const FSpawnTabArgs&) {
                                           auto Panel = SNew(SCrimeFactoryItemIcons);
-                                          Active = Panel;
+                                          ActivePanel = Panel;
                                           return SNew(SDockTab).TabRole(ETabRole::NomadTab)[Panel];
                                       }))
             .SetIcon(FSlateIcon(FAppStyle::GetAppStyleSetName(), "ClassIcon.Texture2D"))
             .SetDisplayName(LOCTEXT("Title", "Item Icon Creator"))
             .SetMenuType(ETabSpawnerMenuType::Hidden);
-        FToolMenuOwnerScoped Owner(&Active);
+        FToolMenuOwnerScoped Owner(&ActivePanel);
         auto* Menu = UToolMenus::Get()->ExtendMenu("ContentBrowser.AssetContextMenu");
         Menu->AddDynamicSection(
             "CrimeFactoryIcons", FNewToolMenuDelegate::CreateLambda([](UToolMenu* Context) {
@@ -38,7 +38,7 @@ namespace CrimeFactoryIcons
                         LOCTEXT("Tip", "Use the selection in Item Icon Creator"), FSlateIcon(),
                         FUIAction(FExecuteAction::CreateLambda([Items = Data->SelectedAssets, Generate] {
                             FGlobalTabmanager::Get()->TryInvokeTab(TabId);
-                            if (auto Panel = Active.Pin())
+                            if (auto Panel = ActivePanel.Pin())
                             {
                                 Panel->Open(Items, Generate);
                             }
@@ -49,13 +49,13 @@ namespace CrimeFactoryIcons
 
     void Unregister()
     {
-        UToolMenus::UnregisterOwner(&Active);
+        UToolMenus::UnregisterOwner(&ActivePanel);
         if (auto Tab = FGlobalTabmanager::Get()->FindExistingLiveTab(TabId))
         {
             Tab->RequestCloseTab();
         }
         FGlobalTabmanager::Get()->UnregisterNomadTabSpawner(TabId);
-        Active.Reset();
+        ActivePanel.Reset();
     }
 }
 #undef LOCTEXT_NAMESPACE

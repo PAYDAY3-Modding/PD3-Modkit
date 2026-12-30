@@ -3254,23 +3254,14 @@ static void ApplySuziePreInitGameplayEffectComponents(
         ComponentPaths->Num());
 }
 
-static void ApplyGeneratedUHTEditorPropertyFlags(FProperty* Property)
+// Thingy to make the Agility works (I hate this nadz please stop making me suffer im sorry:( )
+static void ClearEditorReadOnlyFlagsRecursive(FProperty* Property, TSet<const UStruct*>& VisitedStructs)
 {
     if (Property == nullptr)
     {
         return;
     }
 
-    // UE4SS generated UHT headers expose reconstructed native fields as
-    // BlueprintReadWrite even when cooked runtime reflection reports
-    // BlueprintReadOnly/EditConst or omits the editor-facing specifiers.
-    //
-    // Blueprint access and persistent editor authoring are intentionally handled
-    // separately here. A retail CPF_Transient/CPF_SkipSerialization field may be
-    // perfectly valid to read/write at runtime from Blueprint, but presenting it as
-    // EditAnywhere is misleading because an authored value cannot survive a package
-    // save/reload. Keep every serialization-relevant retail flag intact and only
-    // expose CPF_Edit for properties that can actually persist.
     Property->ClearPropertyFlags(CPF_BlueprintReadOnly);
     Property->SetPropertyFlags(CPF_BlueprintVisible);
 
@@ -3280,18 +3271,51 @@ static void ApplyGeneratedUHTEditorPropertyFlags(FProperty* Property)
 
     if (bIsNonPersistent)
     {
-        // Do not make transient/non-serialized fields appear authorable in Details.
-        // They remain BlueprintVisible + writable for runtime Get/Set usage.
         Property->ClearPropertyFlags(CPF_Edit);
-        return;
+    }
+    else
+    {
+        Property->ClearPropertyFlags(
+            CPF_EditConst
+            | CPF_DisableEditOnInstance
+            | CPF_DisableEditOnTemplate);
+        Property->SetPropertyFlags(CPF_Edit);
     }
 
-    Property->ClearPropertyFlags(
-        CPF_EditConst
-        | CPF_DisableEditOnInstance
-        | CPF_DisableEditOnTemplate);
+    if (const FArrayProperty* ArrayProp = CastField<FArrayProperty>(Property))
+    {
+        ClearEditorReadOnlyFlagsRecursive(ArrayProp->Inner, VisitedStructs);
+    }
+    else if (const FSetProperty* SetProp = CastField<FSetProperty>(Property))
+    {
+        ClearEditorReadOnlyFlagsRecursive(SetProp->ElementProp, VisitedStructs);
+    }
+    else if (const FMapProperty* MapProp = CastField<FMapProperty>(Property))
+    {
+        ClearEditorReadOnlyFlagsRecursive(MapProp->KeyProp, VisitedStructs);
+        ClearEditorReadOnlyFlagsRecursive(MapProp->ValueProp, VisitedStructs);
+    }
+    else if (const FStructProperty* StructProp = CastField<FStructProperty>(Property))
+    {
+        if (StructProp->Struct != nullptr && !VisitedStructs.Contains(StructProp->Struct))
+        {
+            VisitedStructs.Add(StructProp->Struct);
+            for (TFieldIterator<FProperty> It(StructProp->Struct); It; ++It)
+            {
+                ClearEditorReadOnlyFlagsRecursive(*It, VisitedStructs);
+            }
+        }
+    }
+    else if (const FEnumProperty* EnumProp = CastField<FEnumProperty>(Property))
+    {
+        ClearEditorReadOnlyFlagsRecursive(EnumProp->GetUnderlyingProperty(), VisitedStructs);
+    }
+}
 
-    Property->SetPropertyFlags(CPF_Edit);
+static void ApplyGeneratedUHTEditorPropertyFlags(FProperty* Property)
+{
+    TSet<const UStruct*> VisitedStructs;
+    ClearEditorReadOnlyFlagsRecursive(Property, VisitedStructs);
 }
 
 UClass* FSuziePluginModule::FindOrCreateClass(FDynamicClassGenerationContext& Context, const FString& ClassPath)
@@ -4280,6 +4304,18 @@ FProperty* FSuziePluginModule::BuildProperty(FDynamicClassGenerationContext& Con
     
     NewProperty->ArrayDim = PropertyJson->GetIntegerField(TEXT("array_dim"));
     NewProperty->PropertyFlags |= PropertyFlags;
+
+    // Clear read-only editor flags on persistent non-parameter properties at construction time
+    // so nested struct/array members do not retain CPF_EditConst from the retail JMAP.
+    if (!NewProperty->HasAnyPropertyFlags(CPF_Parm | CPF_Transient | CPF_SkipSerialization))
+    {
+        NewProperty->ClearPropertyFlags(
+            CPF_EditConst
+            | CPF_DisableEditOnInstance
+            | CPF_DisableEditOnTemplate
+            | CPF_BlueprintReadOnly);
+        NewProperty->SetPropertyFlags(CPF_Edit | CPF_BlueprintVisible);
+    }
 
     if (PropertyName == TEXT("MaxSlammedOpenAngle"))
     {
