@@ -247,6 +247,9 @@ namespace CrimeFactory.Automation
 		private const string ModDeployRoot = "Mods";
 		private const string DefaultBaseReleaseVersion = "SOMERELEASE1";
 
+		// Both Windows cook passes need the matching RHI to load the retail SM5 shader library.
+		private const string RetailShaderCookOptions = "-AllowCommandletRendering -RenderOffscreen -d3d12 -sm5 ";
+
 		private sealed class PD3GameLayout
 		{
 			public string InstallDirectory;
@@ -844,7 +847,7 @@ namespace CrimeFactory.Automation
 				// Keep quoted LogCmds out of AdditionalCookerOptions. UAT appends this string
 				// directly to the CookCommandlet command line, and the embedded quotes can
 				// swallow -dlcname / -basedonreleaseversion / -abslog.
-				AdditionalCookerOptions: "-AllowUncookedAssetReferences " +
+				AdditionalCookerOptions: RetailShaderCookOptions + "-AllowUncookedAssetReferences " +
 					"-ini:Editor:[CookSettings]:CookContentMissingSeverity=Warning " +
 					"-ini:Engine:[Core.Log]:LogAudiokineticTools=Fatal " +
 					"-ini:Engine:[Core.Log]:LogBinkMoviePlayer=Fatal ",
@@ -1840,7 +1843,7 @@ namespace CrimeFactory.Automation
 			var projectFile = new FileReference(projectFileName);
 
 			string additionalCookerOptions =
-				"-AllowUncookedAssetReferences "
+				RetailShaderCookOptions + "-AllowUncookedAssetReferences "
 				+ "-ini:Editor:[CookSettings]:CookContentMissingSeverity=Warning "
 				+ "-ini:Engine:[Core.Log]:LogAudiokineticTools=Fatal "
 				+ "-ini:Engine:[Core.Log]:LogBinkMoviePlayer=Fatal "

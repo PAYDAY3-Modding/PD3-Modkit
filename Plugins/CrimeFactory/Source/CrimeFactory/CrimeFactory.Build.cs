@@ -23,6 +23,7 @@ public class CrimeFactory : ModuleRules
 			"ContentBrowser",
 			"ContentBrowserData",
 			"DeveloperSettings",
+			"DataValidation",
 		});
 		
 		PrivateDependencyModuleNames.AddRange(new[] {
@@ -35,7 +36,7 @@ public class CrimeFactory : ModuleRules
 			"ImageCore",
 			"ImageWrapper",
 			"RHI",
-			"UATHelper",
+			"OutputLog",
 			"DesktopPlatform",
 			"AssetRegistry",
             "CollectionManager",
@@ -46,7 +47,9 @@ public class CrimeFactory : ModuleRules
 			"ToolMenus",
 			"Settings",
 			"GameplayTags",
-			"GameplayTagsEditor"
+			"GameplayTagsEditor",
+			"UMG",
+			"UMGEditor"
 		});
 	}
 }

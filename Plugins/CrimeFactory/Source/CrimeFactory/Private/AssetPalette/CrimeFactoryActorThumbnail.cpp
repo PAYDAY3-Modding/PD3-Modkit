@@ -62,6 +62,7 @@ bool UCrimeFactoryActorThumbnail::Prepare()
 
     // SCS attachment relationships are stored on nodes, often absent on the template itself.
     TMap<const USceneComponent*, const USceneComponent*> Parents;
+    TMap<const USceneComponent*, FName> Sockets;
     TArray<const USCS_Node*> Nodes;
     auto* LeafClass = Cast<UBlueprintGeneratedClass>(ActorClass);
     for (UClass* Class = ActorClass; Class; Class = Class->GetSuperClass())
@@ -91,6 +92,7 @@ bool UCrimeFactoryActorThumbnail::Prepare()
     {
         const auto* Parent = Cast<USceneComponent>(Node->GetActualComponentTemplate(LeafClass));
         if (!Parent) continue;
+        if (!Node->AttachToName.IsNone()) Sockets.Add(Parent, Node->AttachToName);
         if (const auto* const* ExternalParent = Named.Find(Node->ParentComponentOrVariableName))
             Parents.FindOrAdd(Parent, *ExternalParent);
         for (const USCS_Node* Child : Node->GetChildNodes())
@@ -105,6 +107,9 @@ bool UCrimeFactoryActorThumbnail::Prepare()
         {
             if (Visited.Contains(Parent)) break;
             Visited.Add(Parent);
+            const FName Socket = Sockets.Contains(Component) ? Sockets[Component] : Component->GetAttachSocketName();
+            if (!Socket.IsNone() && Parent->DoesSocketExist(Socket))
+                Transform *= Parent->GetSocketTransform(Socket, RTS_Component);
             Transform *= Parent->GetRelativeTransform();
             Component = Parent;
         }
@@ -126,6 +131,8 @@ bool UCrimeFactoryActorThumbnail::Prepare()
             MeshComponent = Skeletal;
         }
         if (!MeshComponent) continue;
+        Mesh.PrimitiveData = MeshComponent->GetCustomPrimitiveData().Data;
+        if (Mesh.PrimitiveData.IsEmpty()) Mesh.PrimitiveData = MeshComponent->GetDefaultCustomPrimitiveData().Data;
         for (UMaterialInterface* Material : MeshComponent->GetMaterials()) Mesh.Materials.Add(Material);
         Mesh.Transform = GetTransform(Component);
         if (const auto* Instanced = Cast<UInstancedStaticMeshComponent>(Component))
@@ -175,6 +182,7 @@ public:
             Component->SetCollisionEnabled(ECollisionEnabled::NoCollision);
             for (int32 Index = 0; Index < Mesh.Materials.Num(); ++Index) Component->SetMaterial(Index, Mesh.Materials[Index]);
             AddComponent(Component, Mesh.Transform);
+            if (!Mesh.PrimitiveData.IsEmpty()) Component->SetCustomPrimitiveData(Mesh.PrimitiveData);
             Component->UpdateBounds();
             Box += Component->Bounds.GetBox();
             Components.Add(Component);
