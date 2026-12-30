@@ -28,6 +28,7 @@ public class CrimeFactory : ModuleRules
 		
 		PrivateDependencyModuleNames.AddRange(new[] {
 			"Json",
+			"Localization",
 			"InputCore",
 			"LevelEditor",
 			"EditorStyle",

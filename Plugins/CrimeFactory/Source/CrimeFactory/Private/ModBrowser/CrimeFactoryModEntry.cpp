@@ -17,6 +17,7 @@
 #include "SourceControlOperations.h"
 #include "Async/Async.h"
 #include "Packaging/CrimeFactoryForgeTask.h"
+#include "Packaging/CrimeFactoryLocalization.h"
 #include "Engine/PrimaryAssetLabel.h"
 #include "CollectionManagerModule.h"
 #include "ICollectionManager.h"
@@ -3071,6 +3072,12 @@ FReply SCrimeFactoryModEntry::OnMouseButtonUp(const FGeometry& Geometry, const F
     Menu.AddMenuEntry(LOCTEXT("ModContextInformation", "Information"), FText::GetEmpty(), FSlateIcon(),
         FUIAction(FExecuteAction::CreateLambda([Weak = TWeakPtr<SCrimeFactoryModEntry>(SharedThis(this))] { if (auto Entry = Weak.Pin()) Entry->OnOpenInformation(); })));
     Menu.AddMenuEntry(LOCTEXT("ModContextConfig", "Configure"), FText::GetEmpty(), FSlateIcon(), FUIAction(FExecuteAction::CreateSP(this, &SCrimeFactoryModEntry::OnEditMod)));
+    Menu.AddMenuEntry(LOCTEXT("ModLocalize", "Localize String Tables"),
+        LOCTEXT("ModLocalizeTip", "Gather saved string tables and open the translation files."), FSlateIcon(),
+        FUIAction(FExecuteAction::CreateLambda([Plugin = Mod.ToSharedRef()]
+        {
+            CrimeFactoryLocalization::ShowDialog(Plugin);
+        })));
     Menu.AddMenuEntry(LOCTEXT("ModContextForge", "Forge"), FText::GetEmpty(), FSlateIcon(),
         FUIAction(FExecuteAction::CreateLambda([Weak = TWeakPtr<SCrimeFactoryModEntry>(SharedThis(this))] { if (auto Entry = Weak.Pin()) Entry->PackageMod({}); })));
     if (auto Pinned = Owner.Pin()) Pinned->AddMoveToFolderMenu(Menu, Mod.ToSharedRef());
@@ -4400,6 +4407,24 @@ void SCrimeFactoryModEntry::PackageMod(const TArray<TSharedPtr<SCrimeFactoryModE
         Failure.RemainingModCount = NextEntries.Num();
         CrimeFactoryPackagingUI::ShowFailure(Failure);
         return;
+    }
+
+    FString Cultures;
+    FText LocalizationError;
+    if (!CrimeFactoryLocalization::PrepareForge(*Mod, Cultures, LocalizationError))
+    {
+        FCrimeFactoryPackagingFailure Failure;
+        Failure.PluginName = PluginName;
+        Failure.Phase = TEXT("String table localization");
+        Failure.Message = LocalizationError.ToString();
+        Failure.Suggestion = TEXT("Check the translation files and Output Log, then retry Forge.");
+        Failure.RemainingModCount = NextEntries.Num();
+        CrimeFactoryPackagingUI::ShowFailure(Failure);
+        return;
+    }
+    if (!Cultures.IsEmpty())
+    {
+        AdditionalUATArguments += FString::Printf(TEXT("-CookCultures=%s "), *Cultures);
     }
 
     // Only request PASS 2 when the PAL explicitly manages content outside
