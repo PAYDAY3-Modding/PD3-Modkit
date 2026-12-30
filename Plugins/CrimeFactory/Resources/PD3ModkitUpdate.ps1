@@ -1,6 +1,8 @@
 ﻿param(
     [string]$ConfigPath = '',
-    [switch]$RepositoryWorker
+    [switch]$RepositoryWorker,
+    [string]$ReviewHash = '',
+    [switch]$UseUpdate
 )
 
 $ErrorActionPreference = 'Stop'
@@ -325,6 +327,9 @@ function Invoke-RepositoryUpdate {
     if ($branch -ne $BranchName) { throw "Expected branch $BranchName; found $branch." }
     $head = (Invoke-UpdateGit @('rev-parse','HEAD')).Trim()
     $remoteUrl = (Invoke-UpdateGit @('remote','get-url',$RemoteName)).Trim()
+    if ($ReviewHash -and $ReviewHash -ne (Get-FileHash -LiteralPath $script:CheckpointPath).Hash) {
+        throw 'The pending update changed. Retry to review the current update.'
+    }
     if (Test-Path -LiteralPath $script:CheckpointPath) {
         $cp = Get-Content -LiteralPath $script:CheckpointPath -Raw | ConvertFrom-Json
         if ($cp.Stage -ne 'EditorReady') {
@@ -345,8 +350,26 @@ function Invoke-RepositoryUpdate {
             if ($cp.Stage -in @('SnapshotReady','UpdatingRepository')) { throw "Interrupted repository preparation. Recover manually before starting another update. Backup: $($cp.Backup); snapshot: $($cp.Snapshot); checkpoint: $script:CheckpointPath" }
             if ($cp.Revision -ne $head) { throw 'HEAD changed since the pending update; inspect the checkpoint before resuming.' }
             if ($cp.Stage -in @('RepositoryUpdated','Restoring','NeedsReview')) {
-                $ack = Join-Path $cp.Backup 'Reviewed.txt'
-                if (-not (Test-Path -LiteralPath $ack)) { throw "Repository updated; restoration needs review. Read $($cp.Backup)\Recovery.txt, reconcile files and stage resolutions, then create $ack and click Continue / retry rebuild. Do not apply the complete snapshot." }
+                if (-not (Test-Path -LiteralPath (Join-Path $cp.Backup 'Recovery.txt') -PathType Leaf) -or
+                    -not (Test-Path -LiteralPath (Join-Path $cp.Backup 'Files') -PathType Container)) {
+                    throw "Recovery backup unavailable. Check the backup location before continuing: $($cp.Backup)"
+                }
+                if (-not $ReviewHash) {
+                    $script:ReviewPending = $true
+                    return
+                }
+                if ($UseUpdate) {
+                    if ($cp.Stage -ne 'NeedsReview' -or -not $cp.Review.Count) { throw 'Restoration was interrupted. Review the backup manually.' }
+                    # The fast-forward already installed these versions. Never reset edits made since the pause.
+                    $modified = @(Get-GitPaths @('status','--porcelain=v1','-z','--no-renames','--ignored','--untracked-files=all') |
+                        ForEach-Object { $_.Substring(3) })
+                    foreach ($path in $cp.Review) {
+                        if ($modified -contains $path) { throw "Changed since the update: $path. Retry and review your changes." }
+                    }
+                    Write-UpdateLog 'User accepted the incoming versions. Original files retained in the backup.'
+                } else {
+                    Write-UpdateLog 'User confirmed manual recovery of local changes.'
+                }
                 $cp.Stage = 'LocalChangesRestored'
                 Save-Checkpoint $cp
             }
@@ -399,8 +422,9 @@ restore/reconcile original work manually (do not blindly apply a partially resto
 Once the original work is recovered, move the Git-directory crimefactory-update.json into this
 backup directory and retry the updater. Do not delete the recovery ref or backup.
 A failed download before cleanup retries automatically with another verified backup.
-For restoration review: reconcile the listed paths against Files\, resolve/stage conflicts,
-then create Reviewed.txt here and click Continue / retry rebuild to explicitly accept your resolutions.
+For local changes that overlap the update, choose Overwrite & Continue to use the updated versions.
+To merge by hand, compare the listed paths with Files\, resolve and stage your changes, then
+choose I resolved the files in the updater. Do not apply the entire snapshot.
 Staging is restored only for paths unchanged upstream; other staging remains in the snapshot/index.
 "@ | Set-Content -LiteralPath (Join-Path $backup 'Recovery.txt')
     $protectedIndexHash = (Get-FileHash -LiteralPath $index).Hash
@@ -486,7 +510,9 @@ Staging is restored only for paths unchanged upstream; other staging remains in 
         $cp.Stage = 'NeedsReview'
         Save-Checkpoint $cp
         $cp.Review | Add-Content -LiteralPath (Join-Path $backup 'Recovery.txt')
-        throw "Repository updated, but local changes need review: $($cp.Review -join ', '). Originals: $backup. Read Recovery.txt. No snapshot deleted."
+        Write-UpdateLog "Waiting for review of $($cp.Review.Count) paths. Originals: $backup"
+        $script:ReviewPending = $true
+        return
     }
     $cp.Stage = 'LocalChangesRestored'
     Save-Checkpoint $cp
@@ -514,6 +540,7 @@ if ($RepositoryWorker) {
         $script:CheckpointPath = Join-Path $gitDirectory 'crimefactory-update.json'
         $workerLock = [IO.File]::Open((Join-Path $gitDirectory 'crimefactory-update-worker.lock'), [IO.FileMode]::OpenOrCreate, [IO.FileAccess]::ReadWrite, [IO.FileShare]::None)
         try { Invoke-RepositoryUpdate } finally { $workerLock.Dispose() }
+        if ($script:ReviewPending) { exit 20 }
         exit 0
     } catch {
         Write-UpdateLog "Repository/recovery failed: $($_.Exception.Message)"
@@ -591,7 +618,7 @@ $windowXaml = @"
         </StackPanel>
         <Grid Grid.Row="3">
             <Grid.RowDefinitions><RowDefinition Height="Auto"/><RowDefinition Height="*"/></Grid.RowDefinitions>
-            <TextBlock Text="Current activity" FontWeight="SemiBold" Margin="0,0,0,8"/>
+            <TextBlock Name="ActivityHeading" Text="Current activity" FontWeight="SemiBold" Margin="0,0,0,8"/>
             <TextBox Grid.Row="1" Name="DetailText" IsReadOnly="True" TextWrapping="Wrap" VerticalScrollBarVisibility="Auto"
                      Text="The update will begin automatically as soon as Unreal Editor has fully exited."
                      Background="#1B1B1B" Foreground="#DDDDDD" BorderThickness="0" Padding="12"/>
@@ -603,6 +630,10 @@ $windowXaml = @"
             <Button Name="ReopenButton" Content="Reopen project" Background="#0070E0" Visibility="Collapsed"/>
             <Button Name="RetryRebuildButton" Content="Continue / retry rebuild" Visibility="Collapsed"/>
             <Button Name="CloseButton" Content="Close"/>
+            <Button Name="ResolveButton" Content="I resolved the files" Visibility="Collapsed"/>
+            <Button Name="OverwriteButton" Content="Overwrite &amp; Continue" Background="#0069CB" FontWeight="SemiBold" Visibility="Collapsed"/>
+            <Button Name="BackButton" Content="Back" Visibility="Collapsed"/>
+            <Button Name="ConfirmButton" Background="#0069CB" FontWeight="SemiBold" Visibility="Collapsed"/>
         </WrapPanel>
     </Grid>
 </Window>
@@ -631,6 +662,71 @@ $viewLogButton = $window.FindName('ViewLogButton')
 $reopenButton = $window.FindName('ReopenButton')
 $retryRebuildButton = $window.FindName('RetryRebuildButton')
 $closeButton = $window.FindName('CloseButton')
+
+function Set-ReviewControls {
+    param([string]$Mode, [bool]$CanOverwrite)
+    $reviewing = $Mode -eq 'Review'
+    $confirming = $Mode -in @('Overwrite','Manual')
+    $window.FindName('ResolveButton').Visibility = if ($reviewing) { 'Visible' } else { 'Collapsed' }
+    $window.FindName('OverwriteButton').Visibility = if ($reviewing -and $CanOverwrite) { 'Visible' } else { 'Collapsed' }
+    $window.FindName('ConfirmButton').Visibility = if ($confirming) { 'Visible' } else { 'Collapsed' }
+    $window.FindName('BackButton').Visibility = if ($confirming) { 'Visible' } else { 'Collapsed' }
+    $window.FindName('CloseButton').Visibility = if ($confirming) { 'Collapsed' } else { 'Visible' }
+    $window.FindName('CopyReportButton').Visibility = if ($Mode) { 'Collapsed' } else { 'Visible' }
+    $window.FindName('OpenBackupButton').Content = if ($Mode) { 'Open backup' } else { 'Open recovery backup' }
+    $window.FindName('ActivityHeading').Text = 'Current activity'
+}
+
+function Show-LocalReview {
+    param($Checkpoint, [string]$Mode = 'Review')
+    $script:State = 'Review'
+    $script:AllowClose = $true
+    $script:ReviewMode = $Mode
+    $window.FindName('ButtonPanel').Visibility = 'Visible'
+    $window.FindName('OpenBackupButton').Visibility = 'Visible'
+    $window.FindName('RetryRebuildButton').Visibility = 'Collapsed'
+    $window.FindName('ReopenButton').Visibility = 'Collapsed'
+    $window.FindName('ProgressBar').IsIndeterminate = $false
+    $window.FindName('ProgressBar').Value = 0
+    $window.FindName('StatusText').Foreground = '#FFBC00'
+    $window.FindName('BackupStatusText').Text = 'Ready'
+    $window.FindName('BackupStatusText').Foreground = '#20DB5D'
+
+    $canOverwrite = $Checkpoint.Stage -eq 'NeedsReview' -and $Checkpoint.Review.Count -gt 0
+    Set-ReviewControls $Mode $canOverwrite
+    if ($canOverwrite) {
+        $window.FindName('StatusText').Text = 'Update paused for local changes'
+        $window.FindName('WarningText').Text = 'The update also changed these files. Use the updated versions or open the backup to merge your changes by hand. After merging, choose "I resolved the files".'
+        $window.FindName('ActivityHeading').Text = "Files to review ($($Checkpoint.Review.Count))"
+        $window.FindName('DetailText').Text = $Checkpoint.Review -join "`r`n"
+    } else {
+        $window.FindName('StatusText').Text = 'Restoring local files was interrupted'
+        $window.FindName('WarningText').Text = 'Open the backup and follow Recovery.txt. Compare your project with the Files folder and restore any missing work before continuing.'
+        $window.FindName('ActivityHeading').Text = 'Recovery folder'
+        $window.FindName('DetailText').Text = $Checkpoint.Backup
+    }
+    if ($Mode -eq 'Overwrite') {
+        $window.FindName('StatusText').Text = 'Use the updated versions and rebuild?'
+        $window.FindName('WarningText').Text = 'Local edits to the listed files will stay in the backup only. Files removed by the update will stay removed. Other restored changes will be kept.'
+        $window.FindName('ConfirmButton').Content = 'Confirm overwrite & rebuild'
+    } elseif ($Mode -eq 'Manual') {
+        $window.FindName('StatusText').Text = 'Continue with the current project files?'
+        $window.FindName('WarningText').Text = 'Confirm that you restored or merged the changes you need. The updater will rebuild using the files currently in your project. Your backup will be kept.'
+        $window.FindName('ConfirmButton').Content = 'Confirm & rebuild'
+    }
+    $window.FindName('DetailText').ScrollToHome()
+}
+
+function Connect-ReviewButtons {
+    $window.FindName('OverwriteButton').Add_Click({ Show-LocalReview $script:ReviewCheckpoint 'Overwrite' })
+    $window.FindName('ResolveButton').Add_Click({ Show-LocalReview $script:ReviewCheckpoint 'Manual' })
+    $window.FindName('BackButton').Add_Click({ Show-LocalReview $script:ReviewCheckpoint })
+    $window.FindName('ConfirmButton').Add_Click({
+        if ($script:State -ne 'Review' -or $script:ReviewMode -notin @('Overwrite','Manual')) { return }
+        try { Start-ContentBackup -AcceptedHash $script:ReviewHash -UseUpdate:($script:ReviewMode -eq 'Overwrite') }
+        catch { Show-Failure 'Could not resume the update.' $_.Exception.Message $false }
+    })
+}
 
 function Set-Status {
     param(
@@ -722,13 +818,22 @@ function Save-LastBackupPointer {
 
 
 function Start-ContentBackup {
+    param([string]$AcceptedHash = '', [switch]$UseUpdate)
+    Set-ReviewControls
+    $warningText.Text = 'Please do not reopen the project while the update is in progress.'
     $script:AllowClose = $false
     $script:RebuildPending = $false
     $buttonPanel.Visibility = 'Collapsed'
     $progressBar.IsIndeterminate = $true
     $statusText.Foreground = '#FFBC00'
     $arguments = '-NoProfile -ExecutionPolicy Bypass -File ' + (Quote-NativeArgument $PSCommandPath) + ' -ConfigPath ' + (Quote-NativeArgument $ConfigPath) + ' -RepositoryWorker'
-    Start-ManagedProcess -FileName "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Arguments $arguments -NextState 'UpdatingRepository' -Status 'Backing up and updating repository...' -Detail "Preserving local data and staging. Progress and recovery details: $LogPath"
+    $status = 'Backing up and updating repository...'
+    if ($AcceptedHash) {
+        $arguments += " -ReviewHash $AcceptedHash"
+        if ($UseUpdate) { $arguments += ' -UseUpdate' }
+        $status = 'Checking your review before rebuilding...'
+    }
+    Start-ManagedProcess -FileName "$env:SystemRoot\System32\WindowsPowerShell\v1.0\powershell.exe" -Arguments $arguments -NextState 'UpdatingRepository' -Status $status -Detail "Progress and recovery details: $LogPath"
 }
 function Finish-RepositoryWorker {
     $result = Complete-ActiveProcess
@@ -737,6 +842,12 @@ function Finish-RepositoryWorker {
         $cp = Get-Content -LiteralPath $script:CheckpointPath -Raw | ConvertFrom-Json
         $script:BackupRoot = $cp.Backup
         $script:BackupCreated = Test-Path -LiteralPath $cp.Backup
+    }
+    if ($result.ExitCode -eq 20 -and $script:BackupCreated) {
+        $script:ReviewHash = (Get-FileHash -LiteralPath $script:CheckpointPath).Hash
+        $script:ReviewCheckpoint = $cp
+        Show-LocalReview $cp
+        return
     }
     if ($result.ExitCode -ne 0) {
         Show-Failure -Status 'Repository / local-change recovery needs attention.' -Detail ($result.StdErr + [Environment]::NewLine + "See $LogPath. After recovery, click Continue / retry rebuild.") -CanRetryReopen $false
@@ -854,7 +965,7 @@ function Complete-UpdateAndScheduleReopen {
     }
 
     $statusText.Foreground = '#20DB5D'
-    Set-Status -Status 'Rebuild completed.' -Detail 'The update and full C++ rebuild succeeded. Your local changes have been restored. Reopening PD3 Modkit...'
+    Set-Status -Status 'Rebuild completed.' -Detail "The update and C++ rebuild succeeded. Reopening PD3 Modkit. Your original files are backed up in $script:BackupRoot"
     $warningText.Text = 'The update was installed successfully. The project will reopen automatically.'
     $script:ReopenAt = [DateTime]::UtcNow.AddMilliseconds(900)
     $script:State = 'ReopenPending'
@@ -932,6 +1043,7 @@ $reopenButton.Add_Click({
 })
 
 $retryRebuildButton.Add_Click({ Start-ContentBackup })
+Connect-ReviewButtons
 
 $closeButton.Add_Click({
     $script:AllowClose = $true
