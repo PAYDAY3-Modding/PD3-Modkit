@@ -16,7 +16,7 @@
 #include "Widgets/Layout/SExpandableArea.h"
 #include "SourceControlOperations.h"
 #include "Async/Async.h"
-#include "IUATHelperModule.h"
+#include "Packaging/CrimeFactoryForgeTask.h"
 #include "Engine/PrimaryAssetLabel.h"
 #include "CollectionManagerModule.h"
 #include "ICollectionManager.h"
@@ -3823,18 +3823,6 @@ FString GetArgumentForLaunchType(
     }
 }
 
-FText GetCurrentPlatformName() {
-#if PLATFORM_WINDOWS
-    return LOCTEXT("PlatformName_Windows", "Windows");
-#elif PLATFORM_MAC
-    return LOCTEXT("PlatformName_Mac", "Mac");
-#elif PLATFORM_LINUX
-    return LOCTEXT("PlatformName_Linux", "Linux");
-#else
-    return LOCTEXT("PlatformName_Other", "Other OS");
-#endif
-}
-
 FCrimeFactoryPreflightResult SCrimeFactoryModEntry::CollectPreflightResult() const
 {
     FCrimeFactoryPreflightResult Result;
@@ -4581,7 +4569,6 @@ void SCrimeFactoryModEntry::PackageMod(const TArray<TSharedPtr<SCrimeFactoryModE
         *AdditionalUATArguments
     );
 
-    const FText PlatformName = GetCurrentPlatformName();
     FString CloseError;
     if (!CrimeFactoryGameProcess::CloseBeforeForge(CloseError))
     {
@@ -4590,13 +4577,8 @@ void SCrimeFactoryModEntry::PackageMod(const TArray<TSharedPtr<SCrimeFactoryModE
     }
 
     bTaskScheduled = true;
-    IUATHelperModule::Get().CreateUatTask(
-        CommandLine,
-        PlatformName,
-        LOCTEXT("PackageModTaskName", "Packaging Mod"),
-        LOCTEXT("PackageModTaskShortName", "Package Mod Task"),
-        FCrimeFactoryStyle::Get().GetBrush("CrimeFactory.OpenPluginWindow"),
-        nullptr,
+    StartCrimeFactoryForge(CommandLine, PluginName, ModIconBrush,
+        Batch->Entries.Num() - NextEntries.Num(), Batch->Entries.Num(),
         [PluginName, ResultFile, UATLogFile, NextEntries, Batch](
             FString resultType,
             double runTime)

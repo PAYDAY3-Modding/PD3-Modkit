@@ -17,6 +17,7 @@ struct FCrimeFactoryThumbnailMesh
     UPROPERTY() TObjectPtr<UStaticMesh> StaticMesh;
     UPROPERTY() TObjectPtr<USkeletalMesh> SkeletalMesh;
     UPROPERTY() TArray<TObjectPtr<UMaterialInterface>> Materials;
+    TArray<float> PrimitiveData;
     UPROPERTY() FTransform Transform;
 };
 

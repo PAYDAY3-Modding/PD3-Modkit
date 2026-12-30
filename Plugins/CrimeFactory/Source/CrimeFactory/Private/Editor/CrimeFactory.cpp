@@ -1,4 +1,5 @@
 #include "Editor/CrimeFactory.h"
+#include "IconCreator/CrimeFactoryIcons.h"
 #include "Editor/CrimeFactoryStyle.h"
 #include "Editor/CrimeFactoryCommands.h"
 #include "Settings/CrimeFactorySettings.h"
@@ -77,6 +78,9 @@ void FCrimeFactoryModule::StartupModule() {
         FExecuteAction::CreateLambda([] { FGlobalTabmanager::Get()->TryInvokeTab(CrimeFactoryAssetPalette::TabName); }),
         FCanExecuteAction());
     CrimeFactoryAssetPalette::Register();
+    CrimeFactoryIcons::Register();
+    PluginCommands->MapAction(FCrimeFactoryCommands::Get().OpenIconCreator,
+        FExecuteAction::CreateLambda([] { FGlobalTabmanager::Get()->TryInvokeTab(CrimeFactoryIcons::TabId); }));
     FLevelEditorModule& LevelEditorModule = FModuleManager::LoadModuleChecked<FLevelEditorModule>(TEXT("LevelEditor"));
 
     // Start the delayed project update check. This compares the local Git checkout
@@ -105,6 +109,7 @@ void FCrimeFactoryModule::StartupModule() {
                     FToolMenuSection& Tools = Menu->AddSection("CrimeFactoryTools");
                     Tools.AddMenuEntryWithCommandList(FCrimeFactoryCommands::Get().OpenPluginWindow, Commands);
                     Tools.AddMenuEntryWithCommandList(FCrimeFactoryCommands::Get().OpenAssetPalette, Commands);
+                    Tools.AddMenuEntryWithCommandList(FCrimeFactoryCommands::Get().OpenIconCreator, Commands);
                 }));
         }
     }
@@ -186,6 +191,7 @@ void FCrimeFactoryModule::ShutdownModule() {
     IPluginManager::Get().OnNewPluginContentMounted().Remove(PluginContentMountedHandle);
     CrimeFactoryMetadataSync::Shutdown();
     CrimeFactoryAssetPalette::Unregister();
+    CrimeFactoryIcons::Unregister();
     if (ToolbarExtender.IsValid())
     {
         if (auto* LevelEditor = FModuleManager::GetModulePtr<FLevelEditorModule>("LevelEditor"))
