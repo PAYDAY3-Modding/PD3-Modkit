@@ -36,7 +36,7 @@ public class CrimeFactory : ModuleRules
 			"ImageCore",
 			"ImageWrapper",
 			"RHI",
-			"UATHelper",
+			"OutputLog",
 			"DesktopPlatform",
 			"AssetRegistry",
             "CollectionManager",
