@@ -139,12 +139,15 @@ bool FSuzieHeistAutomaticCustomAndUndoTest::RunTest(const FString& Parameters)
     const FTransform Custom(FRotator(0, 180, 0), FVector(9000, 8000, 7000));
     Fields.Definition(*Point) = Custom;
     Point->SetActorLocation(FVector(10, 20, 30)); GEngine->BroadcastOnActorMoved(Point);
-    TestTrue(TEXT("Custom single definition is preserved"), Fields.Definition(*Point).Equals(Custom));
+    TestTrue(TEXT("Moving replaces a custom single definition with the actor transform"), Fields.Definition(*Point).Equals(Point->GetActorTransform()));
+    TestTrue(TEXT("Moving updates weighted location after custom definition edit"), Fields.Location(*Point).Equals(Point->GetActorLocation()));
     Fields.Definitions(*Point).AddValue();
     Fields.Definition(*Point, 1) = Original;
-    Point->SetActorLocation(FVector(40, 50, 60)); GEngine->BroadcastOnActorMoved(Point);
-    TestEqual(TEXT("Custom array length preserved"), Fields.Definitions(*Point).Num(), 2);
-    TestTrue(TEXT("Both custom transforms preserved"), Fields.Definition(*Point).Equals(Custom) && Fields.Definition(*Point, 1).Equals(Original));
+    Point->SetActorTransform(FTransform(FRotator(0, 90, 0), FVector(40, 50, 60), FVector(2, 2, 2)));
+    GEngine->BroadcastOnActorMoved(Point);
+    TestEqual(TEXT("Existing definition count preserved"), Fields.Definitions(*Point).Num(), 2);
+    TestTrue(TEXT("Every definition matches the actor transform"), Fields.Definition(*Point).Equals(Point->GetActorTransform()) && Fields.Definition(*Point, 1).Equals(Point->GetActorTransform()));
+    TestTrue(TEXT("Weighted location matches actor location"), Fields.Location(*Point).Equals(Point->GetActorLocation()));
 
     FWorldFixture Preview(EWorldType::EditorPreview);
     AActor* PreviewActor = Preview.Spawn();

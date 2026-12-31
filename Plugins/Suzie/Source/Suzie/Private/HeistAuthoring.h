@@ -13,7 +13,8 @@ namespace SuzieHeistAuthoring
     // Positive-weight squads in the first progression entry, per static difficulty slot.
     TArray<TArray<int32>> GetOpeningSquadSizes(const UObject& Settings);
 
-    // Editor authoring only. Existing custom definitions are never adopted implicitly.
+    // Editor authoring only. Automatic tracking keeps every spawn definition and
+    // WeightedLocation equal to the actor transform; manual preparation only fills empty arrays.
     bool UpdateSpawnAuthoringData(AActor& Actor, bool bFollowGeneratedTransform);
     void RegisterEditorHooks();
     void UnregisterEditorHooks();

@@ -7,14 +7,12 @@
 #include "GameFramework/Actor.h"
 #include "Misc/CoreDelegates.h"
 #include "Templates/UnrealTemplate.h"
-#include "UObject/MetaData.h"
 #include "UObject/ObjectSaveContext.h"
 #include "UObject/Package.h"
 #include "UObject/UnrealType.h"
 
 namespace
 {
-    constexpr const TCHAR* GeneratedTransformKey = TEXT("Suzie.Heists.GeneratedSpawnTransform");
     FDelegateHandle EngineInitHandle, AddedHandle, MovedHandle, PropertyHandle, SaveHandle;
     FTSTicker::FDelegateHandle DeferredHandle;
     TSet<TWeakObjectPtr<AActor>> PendingActors;
@@ -120,38 +118,28 @@ bool SuzieHeistAuthoring::UpdateSpawnAuthoringData(AActor& Actor, bool bFollowGe
         || !Weighted || Weighted->Struct != TBaseStructure<FVector>::Get() || !NameType) return false;
 
     FScriptArrayHelper Definitions(Array, Array->ContainerPtrToValuePtr<void>(&Actor));
-    UMetaData* Metadata = Actor.GetPackage()->GetMetaData();
-    const FString PreviousText = Metadata->GetValue(&Actor, GeneratedTransformKey);
-    FTransform Previous;
-    const bool bManaged = Previous.InitFromString(PreviousText);
     const FTransform Current = Actor.GetActorTransform();
+    FVector* WeightedLocation = Weighted->ContainerPtrToValuePtr<FVector>(&Actor);
 
-    if (Definitions.Num() > 0)
+    // Manual preparation only fills empty definitions; automatic tracking keeps
+    // every definition and the weighted location on the actor transform.
+    if (!bFollowGeneratedTransform && Definitions.Num() > 0) return false;
+
+    bool bNeedsUpdate = Definitions.Num() == 0 || !WeightedLocation->Equals(Current.GetLocation());
+    for (int32 Index = 0; !bNeedsUpdate && Index < Definitions.Num(); ++Index)
     {
-        if (!bFollowGeneratedTransform || !bManaged) return false;
-        // Relinquish automatic tracking after any custom array/definition edit.
-        if (Definitions.Num() != 1
-            || !Transform->ContainerPtrToValuePtr<FTransform>(Definitions.GetRawPtr(0))->Equals(Previous, 0.001)
-            || !Weighted->ContainerPtrToValuePtr<FVector>(&Actor)->Equals(Previous.GetLocation(), 0.001)
-            || !NameType->GetPropertyValue_InContainer(Definitions.GetRawPtr(0)).IsNone())
-        {
-            Metadata->SetFlags(RF_Transactional);
-            Metadata->Modify();
-            Metadata->RemoveValue(&Actor, GeneratedTransformKey);
-            return false;
-        }
-        if (Transform->ContainerPtrToValuePtr<FTransform>(Definitions.GetRawPtr(0))->Equals(Current)
-            && Weighted->ContainerPtrToValuePtr<FVector>(&Actor)->Equals(Current.GetLocation())) return false;
+        const FTransform* Definition = Transform->ContainerPtrToValuePtr<FTransform>(Definitions.GetRawPtr(Index));
+        bNeedsUpdate = !Definition->Equals(Current);
     }
+    if (!bNeedsUpdate) return false;
 
     Actor.Modify();
-    Metadata->SetFlags(RF_Transactional);
-    Metadata->Modify();
     if (!Definitions.Num()) Definitions.AddValue();
-    *Transform->ContainerPtrToValuePtr<FTransform>(Definitions.GetRawPtr(0)) = Current;
-    *Weighted->ContainerPtrToValuePtr<FVector>(&Actor) = Current.GetLocation();
-    // Package metadata is editor-only: no new runtime class, component or actor tag.
-    Metadata->SetValue(&Actor, GeneratedTransformKey, *Current.ToString());
+    for (int32 Index = 0; Index < Definitions.Num(); ++Index)
+    {
+        *Transform->ContainerPtrToValuePtr<FTransform>(Definitions.GetRawPtr(Index)) = Current;
+    }
+    *WeightedLocation = Current.GetLocation();
     return true;
 }
 
